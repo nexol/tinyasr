@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="io.github.nexol.tinyasr.MainActivity">
+    <subtype
+        android:label="TinyASR 음성 번역 (영→한 / 한→영)"
+        android:imeSubtypeLocale="ko_KR"
+        android:imeSubtypeMode="voice" />
+</input-method>
