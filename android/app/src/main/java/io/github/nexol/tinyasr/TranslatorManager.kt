@@ -11,11 +11,22 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-enum class TranslateMode(val label: String, val shortLabel: String) {
-    OFF("번역 꺼짐 (원문 그대로)", "번역 OFF"),
-    EN_TO_KO("영어 음성 → 한국어 번역", "영→한 번역"),
-    KO_TO_EN("한국어 음성 → 영어 번역", "한→영 번역"),
-    CURRENT_TO_KO("현재 언어 → 한국어 번역", "→한국어 번역")
+enum class TranslateMode(
+    val label: String,
+    val shortLabel: String,
+    val presetAsrLang: String?,
+    val targetLang: String?
+) {
+    OFF("번역 꺼짐 (원문 그대로)", "번역 OFF", null, null),
+    EN_TO_KO("영어 → 한국어 번역", "영→한 번역", "en", "ko"),
+    KO_TO_EN("한국어 → 영어 번역", "한→영 번역", "ko", "en"),
+    KO_TO_ZH("한국어 → 중국어(간체) 번역", "한→중 번역", "ko", "zh"),
+    ZH_TO_KO("중국어(간체) → 한국어 번역", "중→한 번역", "zh-Hans", "ko"),
+    KO_TO_JA("한국어 → 일본어 번역", "한→일 번역", "ko", "ja"),
+    JA_TO_KO("일본어 → 한국어 번역", "일→한 번역", "ja", "ko"),
+    EN_TO_ZH("영어 → 중국어(간체) 번역", "영→중 번역", "en", "zh"),
+    EN_TO_JA("영어 → 일본어 번역", "영→일 번역", "en", "ja"),
+    CURRENT_TO_KO("현재 언어 → 한국어 번역", "→한국어 번역", null, "ko")
 }
 
 object TranslatorManager {
@@ -23,7 +34,7 @@ object TranslatorManager {
     private val readyPairs = ConcurrentHashMap<String, Boolean>()
 
     fun toMlKitLang(tinyAsrCode: String): String? {
-        val base = tinyAsrCode.substringBefore('-').lowercase()
+        val base = tinyAsrCode.substringBefore('-').substringBefore('_').lowercase()
         return when (base) {
             "ko" -> TranslateLanguage.KOREAN
             "en" -> TranslateLanguage.ENGLISH
@@ -83,7 +94,7 @@ object TranslatorManager {
         if (trimmed.isEmpty()) return ""
         val srcMl = toMlKitLang(srcTinyCode) ?: return text
         val dstMl = toMlKitLang(dstTinyCode) ?: return text
-        if (srcMl == dstMl) return text
+        if (srcMl == dstMl) return trimmed
         ensureReady(srcTinyCode, dstTinyCode)
         val translator = getTranslator(srcMl, dstMl)
         return translator.translate(trimmed).awaitTask()

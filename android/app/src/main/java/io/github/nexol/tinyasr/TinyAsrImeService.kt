@@ -54,6 +54,38 @@ enum class ImeVoiceMode(
         modelFile = "ko.tzf",
         translateTo = "en"
     ),
+    KO_TO_ZH(
+        buttonLabel = "한 → 중 번역",
+        micPrompt = "●  한국어로 말하기",
+        hintText = "한국어로 말하면 입력창에 중국어(간체)로 실시간 타이핑됩니다",
+        asrLang = "ko",
+        modelFile = "ko.tzf",
+        translateTo = "zh"
+    ),
+    ZH_TO_KO(
+        buttonLabel = "중 → 한 번역",
+        micPrompt = "●  중국어로 말하기",
+        hintText = "중국어로 말하면 입력창에 한국어로 실시간 타이핑됩니다",
+        asrLang = "zh-Hans",
+        modelFile = "zh.tzf",
+        translateTo = "ko"
+    ),
+    KO_TO_JA(
+        buttonLabel = "한 → 일 번역",
+        micPrompt = "●  한국어로 말하기",
+        hintText = "한국어로 말하면 입력창에 일본어로 실시간 타이핑됩니다",
+        asrLang = "ko",
+        modelFile = "ko.tzf",
+        translateTo = "ja"
+    ),
+    JA_TO_KO(
+        buttonLabel = "일 → 한 번역",
+        micPrompt = "●  일본어로 말하기",
+        hintText = "일본어로 말하면 입력창에 한국어로 실시간 타이핑됩니다",
+        asrLang = "ja",
+        modelFile = "ja.tzf",
+        translateTo = "ko"
+    ),
     KO_DIRECT(
         buttonLabel = "한국어 받아쓰기",
         micPrompt = "●  한국어로 말하기",
@@ -85,6 +117,7 @@ class TinyAsrImeService : InputMethodService() {
     private var currentMode: ImeVoiceMode = ImeVoiceMode.EN_TO_KO
     private var lastPartialTranslateMs: Long = 0L
     private var partialJob: Job? = null
+    private var preloadJob: Job? = null
 
     override fun onCreateInputView(): View {
         val view = layoutInflater.inflate(R.layout.ime_view, null)
@@ -167,6 +200,7 @@ class TinyAsrImeService : InputMethodService() {
     override fun onDestroy() {
         isRecording.set(false)
         partialJob?.cancel()
+        preloadJob?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -180,25 +214,46 @@ class TinyAsrImeService : InputMethodService() {
         }
     }
 
-    private fun preloadCurrentMode() {
-        val mode = currentMode
-        scope.launch {
-            try {
-                tvStatus?.text = "모델 준비 중..."
-                withContext(Dispatchers.IO) {
-                    AsrEngine.ensureInitialized(applicationContext, mode.modelFile) { msg ->
-                        scope.launch { tvStatus?.text = msg }
-                    }
-                    if (mode.translateTo != null) {
-                        scope.launch { tvStatus?.text = "오프라인 번역 모델 확인 중..." }
-                        TranslatorManager.ensureReady(mode.asrLang, mode.translateTo)
+    private suspend fun ensureModeModelsReady(mode: ImeVoiceMode) {
+        withContext(Dispatchers.IO) {
+            if (!ModelCatalog.isInstalled(applicationContext, mode.modelFile) &&
+                !ModelCatalog.isBundledFile(mode.modelFile)
+            ) {
+                ModelCatalog.downloadModel(applicationContext, mode.modelFile) { dl, total ->
+                    scope.launch {
+                        if (dl < 0) {
+                            tvStatus?.text = "${mode.buttonLabel} 모델 압축 해제 중..."
+                        } else if (total > 0) {
+                            val pct = ((dl * 100) / total).toInt().coerceIn(0, 100)
+                            tvStatus?.text = "${mode.buttonLabel} 음성 모델 다운로드 중 ($pct%)"
+                        }
                     }
                 }
-                if (!isRecording.get()) {
+            }
+            AsrEngine.ensureInitialized(applicationContext, mode.modelFile) { msg ->
+                scope.launch { tvStatus?.text = msg }
+            }
+            if (mode.translateTo != null) {
+                scope.launch { tvStatus?.text = "오프라인 번역 모델 확인 중..." }
+                TranslatorManager.ensureReady(mode.asrLang, mode.translateTo)
+            }
+        }
+    }
+
+    private fun preloadCurrentMode() {
+        val mode = currentMode
+        preloadJob?.cancel()
+        preloadJob = scope.launch {
+            try {
+                tvStatus?.text = "모델 준비 중..."
+                ensureModeModelsReady(mode)
+                if (!isRecording.get() && currentMode == mode) {
                     tvStatus?.text = "준비 완료 · ${mode.buttonLabel}"
                 }
             } catch (e: Exception) {
-                tvStatus?.text = "준비 오류: ${e.message}"
+                if (currentMode == mode) {
+                    tvStatus?.text = "준비 오류: ${e.message}"
+                }
             }
         }
     }
@@ -270,13 +325,7 @@ class TinyAsrImeService : InputMethodService() {
 
         scope.launch {
             try {
-                // Ensure both ASR and ML Kit translation models are ready
-                withContext(Dispatchers.IO) {
-                    AsrEngine.ensureInitialized(applicationContext, mode.modelFile)
-                    if (mode.translateTo != null) {
-                        TranslatorManager.ensureReady(mode.asrLang, mode.translateTo)
-                    }
-                }
+                ensureModeModelsReady(mode)
 
                 withContext(AsrEngine.dispatcher) {
                     val mh = AsrEngine.ensureModelLoadedOnWorker(applicationContext, mode.modelFile)

@@ -19,7 +19,9 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -52,7 +54,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var progressBar: LinearProgressIndicator
     private lateinit var scrollTranscript: ScrollView
-    private lateinit var tvTranscript: TextView
+    private lateinit var transcriptContainer: LinearLayout
+    private lateinit var tvPlaceholder: TextView
+    private lateinit var tvCommitted: TextView
+    private lateinit var tvLivePartial: TextView
+    private lateinit var scrollControls: View
+    private lateinit var btnScrollTop: MaterialButton
+    private lateinit var btnScrollBottom: MaterialButton
     private lateinit var btnCopy: MaterialButton
     private lateinit var btnShare: MaterialButton
     private lateinit var btnSecondaryToggle: MaterialButton
@@ -69,6 +77,20 @@ class MainActivity : AppCompatActivity() {
     private var showOriginalWithTranslation: Boolean = true
     private var isBusy: Boolean = false
     private val isRecording = AtomicBoolean(false)
+
+    // Smooth scroll state — prevents fighting user scroll and eliminates TextView focus jumps
+    private var autoFollowBottom: Boolean = true
+    private var programmaticScrollUntilMs: Long = 0L
+    private var scrollPending: Boolean = false
+    private val smoothScrollRunnable = Runnable {
+        scrollPending = false
+        val maxScroll = maxOf(0, transcriptContainer.height - scrollTranscript.height)
+        updateScrollControls(scrollTranscript.scrollY, maxScroll)
+        if (autoFollowBottom && maxScroll > scrollTranscript.scrollY) {
+            programmaticScrollUntilMs = SystemClock.elapsedRealtime() + 300L
+            scrollTranscript.smoothScrollTo(0, maxScroll)
+        }
+    }
 
     private val committedWords = mutableListOf<AsrWord>()
     private var partialOpenWords: List<AsrWord> = emptyList()
@@ -108,7 +130,13 @@ class MainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         progressBar = findViewById(R.id.progressBar)
         scrollTranscript = findViewById(R.id.scrollTranscript)
-        tvTranscript = findViewById(R.id.tvTranscript)
+        transcriptContainer = findViewById(R.id.transcriptContainer)
+        tvPlaceholder = findViewById(R.id.tvPlaceholder)
+        tvCommitted = findViewById(R.id.tvCommitted)
+        tvLivePartial = findViewById(R.id.tvLivePartial)
+        scrollControls = findViewById(R.id.scrollControls)
+        btnScrollTop = findViewById(R.id.btnScrollTop)
+        btnScrollBottom = findViewById(R.id.btnScrollBottom)
         btnCopy = findViewById(R.id.btnCopy)
         btnShare = findViewById(R.id.btnShare)
         btnSecondaryToggle = findViewById(R.id.btnSecondaryToggle)
@@ -118,6 +146,8 @@ class MainActivity : AppCompatActivity() {
         audioLevelBar = findViewById(R.id.audioLevelBar)
         btnRecord = findViewById(R.id.btnRecord)
         btnFile = findViewById(R.id.btnFile)
+
+        setupSmoothScrolling()
 
         btnLanguage.setOnClickListener { showLanguageDialog() }
         btnTranslate.setOnClickListener { showTranslateModeDialog() }
@@ -137,7 +167,8 @@ class MainActivity : AppCompatActivity() {
                 showOriginalWithTranslation = !showOriginalWithTranslation
             }
             updateSecondaryToggleLabel()
-            renderTranscript()
+            renderCommitted()
+            renderLivePartial()
         }
         btnClear.setOnClickListener {
             if (!isRecording.get()) {
@@ -149,9 +180,67 @@ class MainActivity : AppCompatActivity() {
         initializeModels()
     }
 
+    private fun setupSmoothScrolling() {
+        scrollTranscript.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            val maxScroll = maxOf(0, transcriptContainer.height - scrollTranscript.height)
+            val now = SystemClock.elapsedRealtime()
+            if (now > programmaticScrollUntilMs) {
+                if (scrollY < oldScrollY - 8 && (maxScroll - scrollY) > 100) {
+                    autoFollowBottom = false
+                } else if ((maxScroll - scrollY) <= 72) {
+                    autoFollowBottom = true
+                }
+            }
+            updateScrollControls(scrollY, maxScroll)
+        }
+
+        btnScrollTop.setOnClickListener {
+            autoFollowBottom = false
+            programmaticScrollUntilMs = SystemClock.elapsedRealtime() + 350L
+            scrollTranscript.smoothScrollTo(0, 0)
+        }
+
+        btnScrollBottom.setOnClickListener {
+            autoFollowBottom = true
+            val maxScroll = maxOf(0, transcriptContainer.height - scrollTranscript.height)
+            programmaticScrollUntilMs = SystemClock.elapsedRealtime() + 350L
+            scrollTranscript.smoothScrollTo(0, maxScroll)
+        }
+    }
+
+    private fun updateScrollControls(scrollY: Int, maxScroll: Int) {
+        if (maxScroll <= 100) {
+            scrollControls.visibility = View.GONE
+            return
+        }
+        scrollControls.visibility = View.VISIBLE
+        btnScrollTop.visibility = if (scrollY > 90) View.VISIBLE else View.GONE
+        btnScrollBottom.visibility = if ((maxScroll - scrollY) > 90) View.VISIBLE else View.GONE
+    }
+
+    private fun scheduleSmoothFollow() {
+        if (!scrollPending) {
+            scrollPending = true
+            scrollTranscript.post(smoothScrollRunnable)
+        }
+    }
+
+    private fun setStreamingTextLock(locked: Boolean) {
+        if (locked) {
+            // Prevent TextView selection/focus from firing bringPointIntoView(0) and yanking ScrollView to top
+            tvCommitted.clearFocus()
+            tvCommitted.setTextIsSelectable(false)
+            scrollTranscript.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        } else {
+            scrollTranscript.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            tvCommitted.setTextIsSelectable(true)
+        }
+    }
+
     override fun onDestroy() {
         isRecording.set(false)
         partialTranslateJob?.cancel()
+        scrollTranscript.removeCallbacks(smoothScrollRunnable)
         super.onDestroy()
     }
 
@@ -162,7 +251,11 @@ class MainActivity : AppCompatActivity() {
         translatedSegments.clear()
         livePartialSource = ""
         livePartialTranslated = ""
-        renderTranscript()
+        autoFollowBottom = true
+        renderCommitted()
+        renderLivePartial()
+        scrollTranscript.scrollTo(0, 0)
+        scrollControls.visibility = View.GONE
     }
 
     private fun initializeModels() {
@@ -194,12 +287,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun targetTranslationLang(sourceLang: String): String? {
-        return when (translateMode) {
-            TranslateMode.OFF -> null
-            TranslateMode.EN_TO_KO -> "ko"
-            TranslateMode.KO_TO_EN -> "en"
-            TranslateMode.CURRENT_TO_KO -> if (sourceLang.startsWith("ko")) null else "ko"
-        }
+        val dst = translateMode.targetLang ?: return null
+        val srcBase = sourceLang.substringBefore('-').lowercase()
+        val dstBase = dst.substringBefore('-').lowercase()
+        return if (srcBase == dstBase) null else dst
     }
 
     private fun updateLanguageButton() {
@@ -240,7 +331,7 @@ class MainActivity : AppCompatActivity() {
         }.toTypedArray()
 
         MaterialAlertDialogBuilder(this)
-            .setTitle("실시간 온디바이스 번역 설정")
+            .setTitle("실시간 온디바이스 번역 (한·영·중·일)")
             .setItems(labels) { _, which ->
                 applyTranslateMode(modes[which])
             }
@@ -254,44 +345,64 @@ class MainActivity : AppCompatActivity() {
 
         if (mode == TranslateMode.OFF) {
             tvStatus.text = "번역 꺼짐 · 원문 그대로 표시"
-            renderTranscript()
+            renderCommitted()
+            renderLivePartial()
             return
         }
 
-        // Auto-select matching ASR language for preset translation modes
-        val desiredLang = when (mode) {
-            TranslateMode.EN_TO_KO -> "en"
-            TranslateMode.KO_TO_EN -> "ko"
-            TranslateMode.CURRENT_TO_KO -> if (selectedLangCode == "ko") "en" else selectedLangCode
-            TranslateMode.OFF -> selectedLangCode
-        }
-        val targetDst = if (mode == TranslateMode.KO_TO_EN) "en" else "ko"
+        val desiredLang = mode.presetAsrLang ?: if (selectedLangCode == "ko") "en" else selectedLangCode
+        val targetDst = mode.targetLang ?: "ko"
 
-        setBusy(true, "오프라인 번역 모델 준비 중 (최초 1회 약 30 MB 다운로드)...")
+        setBusy(true, "음성 인식 및 번역 모델 준비 중...")
         progressBar.visibility = View.VISIBLE
         progressBar.isIndeterminate = true
 
         lifecycleScope.launch {
             try {
-                // 1. Load matching ASR model
+                // 1. Ensure required ASR model is downloaded & loaded
                 if (desiredLang != ModelCatalog.AUTO_CODE) {
                     val entry = ModelCatalog.findByCode(desiredLang) ?: ModelCatalog.LANGUAGES.first()
-                    if (ModelCatalog.isInstalled(applicationContext, entry.modelFile)) {
-                        withContext(AsrEngine.dispatcher) {
-                            AsrEngine.ensureModelLoadedOnWorker(applicationContext, entry.modelFile)
+                    if (!ModelCatalog.isInstalled(applicationContext, entry.modelFile)) {
+                        withContext(Dispatchers.IO) {
+                            ModelCatalog.downloadModel(applicationContext, entry.modelFile) { dl, total ->
+                                runOnUiThread {
+                                    if (dl < 0) {
+                                        progressBar.isIndeterminate = true
+                                        tvStatus.text = "${entry.label} 모델 압축 해제 중..."
+                                    } else if (total > 0) {
+                                        val pct = ((dl * 100) / total).toInt().coerceIn(0, 100)
+                                        progressBar.isIndeterminate = false
+                                        progressBar.progress = pct
+                                        tvStatus.text = "${entry.label} 음성 모델 다운로드 중... ($pct%)"
+                                    }
+                                }
+                            }
                         }
-                        selectedLangCode = entry.code
-                        updateLanguageButton()
                     }
+                    runOnUiThread {
+                        progressBar.isIndeterminate = true
+                        tvStatus.text = "${entry.label} 음성 모델 불러오는 중..."
+                    }
+                    withContext(AsrEngine.dispatcher) {
+                        AsrEngine.ensureModelLoadedOnWorker(applicationContext, entry.modelFile)
+                    }
+                    selectedLangCode = entry.code
+                    updateLanguageButton()
                 }
+
                 // 2. Ensure ML Kit on-device translation pack is downloaded
+                runOnUiThread {
+                    progressBar.isIndeterminate = true
+                    tvStatus.text = "오프라인 번역 모델 준비 중 (최초 1회 약 30 MB)..."
+                }
                 val srcForPack = if (desiredLang == ModelCatalog.AUTO_CODE) "en" else desiredLang
                 withContext(Dispatchers.IO) {
                     TranslatorManager.ensureReady(srcForPack, targetDst)
                 }
                 progressBar.visibility = View.GONE
                 setBusy(false, "준비 완료 · ${mode.label} (오프라인 준비됨)")
-                renderTranscript()
+                renderCommitted()
+                renderLivePartial()
             } catch (e: Exception) {
                 progressBar.visibility = View.GONE
                 translateMode = TranslateMode.OFF
@@ -299,7 +410,7 @@ class MainActivity : AppCompatActivity() {
                 setBusy(false, "번역 모델 준비 실패: ${e.message}")
                 Toast.makeText(
                     this@MainActivity,
-                    "번역 모델 다운로드 실패 (최초 1회 인터넷 연결 필요): ${e.message}",
+                    "번역 모델 다운로드 실패 (최초 1회 인터넷 필요): ${e.message}",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -310,16 +421,15 @@ class MainActivity : AppCompatActivity() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
         val statusMsg = if (enabled) {
-            "TinyASR 음성 번역 키보드가 활성화되어 있습니다.\n\n카카오톡·메모장·브라우저 등 어떤 입력창에서든 키보드 전환(🌐)으로 'TinyASR 음성 번역 키보드'를 고른 뒤 영어로 말하면 한국어로 실시간 타이핑됩니다."
+            "TinyASR 음성 번역 키보드가 활성화되어 있습니다.\n\n카카오톡·메모장·브라우저 등 어떤 입력창에서든 키보드 전환(🌐)으로 'TinyASR 음성 번역 키보드'를 선택해 영↔한, 한↔중(간체), 한↔일 실시간 번역 타이핑을 바로 사용할 수 있습니다."
         } else {
-            "다른 앱(카카오톡, 메모장, 크롬 등)의 입력창에 영어로 말해 한국어로 바로 타이핑하려면 키보드를 활성화하세요.\n\n1단계: '키보드 활성화 설정 열기'에서 [TinyASR 음성 번역 키보드] 켜기\n2단계: 입력창에서 키보드 전환(🌐) → TinyASR 선택"
+            "다른 앱(카카오톡, 메모장, 크롬 등)의 입력창에 실시간 번역 타이핑을 쓰려면 키보드를 활성화하세요.\n\n1단계: '키보드 활성화 설정 열기'에서 [TinyASR 음성 번역 키보드] 켜기\n2단계: 입력창에서 키보드 전환(🌐) → TinyASR 선택"
         }
 
-        val builder = MaterialAlertDialogBuilder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("TinyASR 음성 번역 키보드 (IME)")
             .setMessage(statusMsg)
             .setPositiveButton("키보드 활성화 설정 열기") { _, _ ->
-                // Also ensure mic permission is granted for the IME service!
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
@@ -331,7 +441,7 @@ class MainActivity : AppCompatActivity() {
                 imm.showInputMethodPicker()
             }
             .setNegativeButton("닫기", null)
-        builder.show()
+            .show()
     }
 
     private fun showLanguageDialog() {
@@ -531,6 +641,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         isRecording.set(true)
+        autoFollowBottom = true
+        setStreamingTextLock(true)
+
         btnRecord.text = "■  녹음 중지"
         btnRecord.setBackgroundColor(Color.parseColor("#DC2626"))
         btnFile.isEnabled = false
@@ -602,100 +715,106 @@ class MainActivity : AppCompatActivity() {
                         runOnUiThread { tvStatus.text = "언어 자동 감지 중..." }
                     }
 
-                    fun applyEvents(json: String) {
+                    suspend fun applyEvents(json: String) {
                         val events = TinyAsrNative.parseSessionEvents(json)
                         if (events.isEmpty()) return
                         val dstLang = targetTranslationLang(activeSrcLang)
-                        runOnUiThread {
-                            for (ev in events) {
-                                when (ev) {
-                                    is SessionEvent.Commit -> {
-                                        committedWords.addAll(ev.words)
-                                        if (dstLang != null) {
-                                            val chunkText = TinyAsrNative.formatWords(ev.words, false).trim()
-                                            if (chunkText.isNotEmpty()) {
-                                                val idx = translatedSegments.size
-                                                translatedSegments.add(TranslatedSegment(chunkText, chunkText))
-                                                lifecycleScope.launch {
-                                                    val tr = try {
-                                                        withContext(Dispatchers.IO) {
-                                                            TranslatorManager.translate(chunkText, activeSrcLang, dstLang)
-                                                        }
-                                                    } catch (_: Exception) {
-                                                        chunkText
-                                                    }
-                                                    if (idx < translatedSegments.size) {
-                                                        translatedSegments[idx] = TranslatedSegment(chunkText, tr)
-                                                        renderTranscript()
-                                                    }
-                                                }
+
+                        for (ev in events) {
+                            when (ev) {
+                                is SessionEvent.Commit -> {
+                                    // Translate BEFORE updating UI so tvCommitted never flashes raw English then jumps height!
+                                    val chunkText = TinyAsrNative.formatWords(ev.words, false).trim()
+                                    val translatedChunk = if (dstLang != null && chunkText.isNotEmpty()) {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                TranslatorManager.translate(chunkText, activeSrcLang, dstLang)
                                             }
+                                        } catch (_: Exception) {
+                                            chunkText
                                         }
+                                    } else null
+
+                                    withContext(Dispatchers.Main.immediate) {
+                                        committedWords.addAll(ev.words)
+                                        if (translatedChunk != null) {
+                                            translatedSegments.add(TranslatedSegment(chunkText, translatedChunk))
+                                        }
+                                        renderCommitted()
                                     }
-                                    is SessionEvent.Replace -> {
+                                }
+                                is SessionEvent.Replace -> {
+                                    val fullText = TinyAsrNative.formatWords(ev.words, false).trim()
+                                    val needReplaceSeg = dstLang != null &&
+                                        translatedSegments.size == baseSegmentCount &&
+                                        fullText.isNotEmpty()
+                                    val translatedFull = if (needReplaceSeg) {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                TranslatorManager.translate(fullText, activeSrcLang, dstLang!!)
+                                            }
+                                        } catch (_: Exception) {
+                                            fullText
+                                        }
+                                    } else null
+
+                                    withContext(Dispatchers.Main.immediate) {
                                         while (committedWords.size > baseCommittedCount) {
                                             committedWords.removeAt(committedWords.lastIndex)
                                         }
                                         committedWords.addAll(ev.words)
-                                        if (dstLang != null && translatedSegments.size == baseSegmentCount) {
-                                            val fullText = TinyAsrNative.formatWords(ev.words, false).trim()
-                                            if (fullText.isNotEmpty()) {
-                                                val idx = translatedSegments.size
-                                                translatedSegments.add(TranslatedSegment(fullText, fullText))
-                                                lifecycleScope.launch {
-                                                    val tr = try {
-                                                        withContext(Dispatchers.IO) {
-                                                            TranslatorManager.translate(fullText, activeSrcLang, dstLang)
-                                                        }
-                                                    } catch (_: Exception) {
-                                                        fullText
-                                                    }
-                                                    if (idx < translatedSegments.size) {
-                                                        translatedSegments[idx] = TranslatedSegment(fullText, tr)
-                                                        renderTranscript()
-                                                    }
-                                                }
-                                            }
+                                        if (translatedFull != null) {
+                                            translatedSegments.add(TranslatedSegment(fullText, translatedFull))
                                         }
+                                        renderCommitted()
                                     }
-                                    is SessionEvent.Partial -> {
+                                }
+                                is SessionEvent.Partial -> {
+                                    withContext(Dispatchers.Main.immediate) {
                                         partialOpenWords = ev.open
                                         partialTailWords = ev.tail
-                                        if (dstLang != null) {
+                                        if (dstLang == null) {
+                                            renderLivePartial()
+                                        } else {
                                             val partialSrc = TinyAsrNative.formatWords(ev.open + ev.tail, false).trim()
-                                            livePartialSource = partialSrc
-                                            if (partialSrc.isEmpty()) {
-                                                livePartialTranslated = ""
-                                            } else {
-                                                val now = SystemClock.elapsedRealtime()
-                                                if (now - lastPartialTranslateMs >= 320L) {
-                                                    lastPartialTranslateMs = now
+                                            if (partialSrc != livePartialSource) {
+                                                livePartialSource = partialSrc
+                                                if (partialSrc.isEmpty()) {
+                                                    livePartialTranslated = ""
                                                     partialTranslateJob?.cancel()
-                                                    partialTranslateJob = lifecycleScope.launch {
-                                                        val tr = try {
-                                                            withContext(Dispatchers.IO) {
-                                                                TranslatorManager.translate(partialSrc, activeSrcLang, dstLang)
+                                                    renderLivePartial()
+                                                } else {
+                                                    val now = SystemClock.elapsedRealtime()
+                                                    if (now - lastPartialTranslateMs >= 320L) {
+                                                        lastPartialTranslateMs = now
+                                                        partialTranslateJob?.cancel()
+                                                        partialTranslateJob = lifecycleScope.launch {
+                                                            val tr = try {
+                                                                withContext(Dispatchers.IO) {
+                                                                    TranslatorManager.translate(partialSrc, activeSrcLang, dstLang)
+                                                                }
+                                                            } catch (_: Exception) {
+                                                                ""
                                                             }
-                                                        } catch (_: Exception) {
-                                                            ""
+                                                            if (livePartialSource == partialSrc) {
+                                                                livePartialTranslated = tr
+                                                                renderLivePartial()
+                                                            }
                                                         }
-                                                        if (livePartialSource == partialSrc) {
-                                                            livePartialTranslated = tr
-                                                            renderTranscript()
-                                                        }
+                                                    } else if (livePartialTranslated.isEmpty()) {
+                                                        renderLivePartial()
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                    is SessionEvent.Eou -> Unit
                                 }
+                                is SessionEvent.Eou -> Unit
                             }
-                            renderTranscript()
                         }
                     }
 
-                    fun startAutoSessionIfReady(force: Boolean) {
+                    suspend fun startAutoSessionIfReady(force: Boolean) {
                         if (sessionHandle != 0L) return
                         if (!force && autoBufferedSamples < 40000) return
                         val merged = FloatArray(autoBufferedSamples)
@@ -754,11 +873,14 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 tvStatus.text = "녹음 인식 오류: ${e.message}"
             } finally {
+                partialTranslateJob?.cancel()
                 partialOpenWords = emptyList()
                 partialTailWords = emptyList()
                 livePartialSource = ""
                 livePartialTranslated = ""
-                renderTranscript()
+                renderCommitted()
+                renderLivePartial()
+                setStreamingTextLock(false)
                 resetRecordingUi()
             }
         }
@@ -795,6 +917,7 @@ class MainActivity : AppCompatActivity() {
         progressBar.visibility = View.VISIBLE
         progressBar.isIndeterminate = true
         clearTranscript()
+        setStreamingTextLock(true)
 
         lifecycleScope.launch {
             val tStart = SystemClock.elapsedRealtime()
@@ -867,12 +990,12 @@ class MainActivity : AppCompatActivity() {
                             }
                         } else null
 
-                        runOnUiThread {
+                        withContext(Dispatchers.Main.immediate) {
                             committedWords.addAll(words)
                             if (translated != null) {
                                 translatedSegments.add(TranslatedSegment(pieceText, translated))
                             }
-                            renderTranscript()
+                            renderCommitted()
                         }
                     }
 
@@ -924,6 +1047,8 @@ class MainActivity : AppCompatActivity() {
                 progressBar.visibility = View.GONE
                 setBusy(false, "파일 전사 실패: ${e.message}")
                 Toast.makeText(this@MainActivity, "파일 전사 실패: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                setStreamingTextLock(false)
             }
         }
     }
@@ -938,28 +1063,12 @@ class MainActivity : AppCompatActivity() {
         return uri.lastPathSegment ?: "audio"
     }
 
-    private fun renderTranscript() {
+    private fun renderCommitted() {
         val ssb = SpannableStringBuilder()
-
-        if (translateMode == TranslateMode.OFF || (translatedSegments.isEmpty() && livePartialSource.isEmpty())) {
+        if (translateMode == TranslateMode.OFF || translatedSegments.isEmpty()) {
             val committed = TinyAsrNative.formatWords(committedWords, showTimestamps)
-            val partial = TinyAsrNative.formatWords(partialOpenWords + partialTailWords, false)
             if (committed.isNotEmpty()) ssb.append(committed)
-            if (partial.isNotEmpty()) {
-                if (ssb.isNotEmpty() && !ssb.endsWith("\n") && !ssb.endsWith(" ")) {
-                    ssb.append(if (showTimestamps) "\n" else " ")
-                }
-                val start = ssb.length
-                ssb.append(partial)
-                ssb.setSpan(
-                    ForegroundColorSpan(Color.parseColor("#64748B")),
-                    start,
-                    ssb.length,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
         } else {
-            // Translation mode rendering
             for ((idx, seg) in translatedSegments.withIndex()) {
                 if (idx > 0) ssb.append(if (showOriginalWithTranslation) "\n\n" else " ")
                 if (showOriginalWithTranslation) {
@@ -976,32 +1085,61 @@ class MainActivity : AppCompatActivity() {
                     ssb.append(seg.translated)
                 }
             }
-            if (livePartialSource.isNotEmpty()) {
-                if (ssb.isNotEmpty()) ssb.append(if (showOriginalWithTranslation) "\n\n" else " ")
-                val pStart = ssb.length
-                val shownPartial = livePartialTranslated.ifBlank { livePartialSource }
-                ssb.append(shownPartial)
-                if (showOriginalWithTranslation && livePartialTranslated.isNotBlank()) {
-                    ssb.append("\n").append(livePartialSource)
-                }
+        }
+
+        if (ssb.isEmpty()) {
+            tvCommitted.text = ""
+            tvCommitted.visibility = View.GONE
+        } else {
+            tvCommitted.text = ssb
+            tvCommitted.visibility = View.VISIBLE
+        }
+        updatePlaceholderVisibility()
+        scheduleSmoothFollow()
+    }
+
+    private fun renderLivePartial() {
+        val ssb = SpannableStringBuilder()
+        if (translateMode == TranslateMode.OFF) {
+            val partial = TinyAsrNative.formatWords(partialOpenWords + partialTailWords, false)
+            if (partial.isNotEmpty()) ssb.append(partial)
+        } else if (livePartialSource.isNotEmpty()) {
+            val shown = livePartialTranslated.ifBlank { livePartialSource }
+            ssb.append(shown)
+            if (showOriginalWithTranslation && livePartialTranslated.isNotBlank()) {
+                ssb.append("\n")
+                val srcStart = ssb.length
+                ssb.append(livePartialSource)
                 ssb.setSpan(
-                    ForegroundColorSpan(Color.parseColor("#2563EB")),
-                    pStart,
+                    ForegroundColorSpan(Color.parseColor("#64748B")),
+                    srcStart,
                     ssb.length,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
         }
 
-        tvTranscript.text = ssb
-        scrollTranscript.post { scrollTranscript.fullScroll(View.FOCUS_DOWN) }
+        if (ssb.isEmpty()) {
+            tvLivePartial.text = ""
+            tvLivePartial.visibility = View.GONE
+        } else {
+            tvLivePartial.text = ssb
+            tvLivePartial.visibility = View.VISIBLE
+        }
+        updatePlaceholderVisibility()
+        scheduleSmoothFollow()
+    }
+
+    private fun updatePlaceholderVisibility() {
+        val hasContent = tvCommitted.visibility == View.VISIBLE || tvLivePartial.visibility == View.VISIBLE
+        tvPlaceholder.visibility = if (hasContent) View.GONE else View.VISIBLE
     }
 
     private fun copyTranscript() {
         val text = if (translateMode != TranslateMode.OFF && translatedSegments.isNotEmpty() && !showOriginalWithTranslation) {
             translatedSegments.joinToString(" ") { it.translated }
         } else {
-            tvTranscript.text?.toString()?.trim().orEmpty()
+            tvCommitted.text?.toString()?.trim().orEmpty()
         }
         if (text.isEmpty()) {
             Toast.makeText(this, "복사할 내용이 없습니다.", Toast.LENGTH_SHORT).show()
@@ -1013,7 +1151,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shareTranscript() {
-        val text = tvTranscript.text?.toString()?.trim().orEmpty()
+        val text = tvCommitted.text?.toString()?.trim().orEmpty()
         if (text.isEmpty()) {
             Toast.makeText(this, "공유할 내용이 없습니다.", Toast.LENGTH_SHORT).show()
             return
