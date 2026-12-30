@@ -26,7 +26,7 @@ object ModelCatalog {
 
     val LANGUAGES = listOf(
         LanguageEntry("ko", "한국어", "ko.tzf", 36, bundled = true),
-        LanguageEntry("en", "영어 (English)", "en-ru-uk.tzf", 33),
+        LanguageEntry("en", "영어 (English)", "en-ru-uk.tzf", 33, bundled = true),
         LanguageEntry("ja", "일본어 (日本語)", "ja.tzf", 37),
         LanguageEntry("zh-Hans", "중국어 간체 (中文简体)", "zh.tzf", 37),
         LanguageEntry("zh-Hant", "중국어 번체 (中文繁體)", "zh.tzf", 37),
@@ -36,8 +36,8 @@ object ModelCatalog {
         LanguageEntry("de", "독일어 (Deutsch)", "fr-de.tzf", 32),
         LanguageEntry("it", "이탈리아어 (Italiano)", "en-es-it-pt.tzf", 32),
         LanguageEntry("pt", "포르투갈어 (Português)", "en-es-it-pt.tzf", 32),
-        LanguageEntry("ru", "러시아어 (Русский)", "en-ru-uk.tzf", 33),
-        LanguageEntry("uk", "우크라이나어 (Українська)", "en-ru-uk.tzf", 33),
+        LanguageEntry("ru", "러시아어 (Русский)", "en-ru-uk.tzf", 33, bundled = true),
+        LanguageEntry("uk", "우크라이나어 (Українська)", "en-ru-uk.tzf", 33, bundled = true),
         LanguageEntry("vi", "베트남어 (Tiếng Việt)", "vi.tzf", 35),
         LanguageEntry("th", "태국어 (ไทย)", "th-lo.tzf", 35),
         LanguageEntry("id", "인도네시아어 (Bahasa Indonesia)", "id-ms.tzf", 31),
@@ -67,6 +67,9 @@ object ModelCatalog {
         return f.exists() && f.length() > 1024
     }
 
+    fun isBundledFile(fileName: String): Boolean =
+        fileName == "ko.tzf" || fileName == "en-ru-uk.tzf"
+
     fun findByCode(code: String): LanguageEntry? =
         LANGUAGES.firstOrNull { it.code.equals(code, ignoreCase = true) }
             ?: LANGUAGES.firstOrNull { it.code.substringBefore('-').equals(code.substringBefore('-'), ignoreCase = true) }
@@ -79,7 +82,8 @@ object ModelCatalog {
             VAD_FILE to "VAD 음성 감지 모델 준비 중...",
             PARA_FILE to "문단 분리 모델 준비 중...",
             LID_FILE to "언어 자동 감지 모델 준비 중...",
-            "ko.tzf" to "한국어 모델 압축 해제 중 (최초 1회)..."
+            "ko.tzf" to "한국어 모델 압축 해제 중 (최초 1회)...",
+            "en-ru-uk.tzf" to "영어 모델 압축 해제 중 (최초 1회)..."
         )
         for ((name, msg) in bundled) {
             val dst = modelFile(context, name)
@@ -160,7 +164,7 @@ object ModelCatalog {
     }
 
     fun deleteModel(context: Context, fileName: String): Boolean {
-        if (fileName == "ko.tzf") return false
+        if (isBundledFile(fileName)) return false
         val f = modelFile(context, fileName)
         return f.exists() && f.delete()
     }

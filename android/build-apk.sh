@@ -22,9 +22,9 @@ mkdir -p "$ANDROID_DIR/app/src/main/jniLibs/arm64-v8a"
   -o "$ANDROID_DIR/app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so"
 "$NDK_BIN/llvm-strip" --strip-unneeded "$ANDROID_DIR/app/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so"
 
-echo "[3/4] Staging bundled Korean + VAD + LID + TinyPar models..."
+echo "[3/4] Staging bundled Korean + English + VAD + LID + TinyPar models..."
 mkdir -p "$ANDROID_DIR/app/src/main/assets/models"
-for f in ko.tzf silero_vad.onnx tinypar.tpar tinylid.bin; do
+for f in ko.tzf en-ru-uk.tzf silero_vad.onnx tinypar.tpar tinylid.bin; do
   cp "$ROOT_DIR/models/${f}.gz" "$ANDROID_DIR/app/src/main/assets/models/${f}.gz.bin"
 done
 

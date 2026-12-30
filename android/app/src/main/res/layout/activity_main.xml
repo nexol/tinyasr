@@ -16,7 +16,7 @@
         android:paddingStart="16dp"
         android:paddingEnd="12dp"
         android:paddingTop="12dp"
-        android:paddingBottom="8dp">
+        android:paddingBottom="6dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -35,7 +35,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="온디바이스 음성 인식 · 오프라인"
+                android:text="온디바이스 음성 인식 · 실시간 번역"
                 android:textSize="12sp"
                 android:textColor="?android:attr/textColorSecondary" />
         </LinearLayout>
@@ -44,10 +44,46 @@
             android:id="@+id/btnLanguage"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:text="한국어 ▾"
             android:textSize="13sp"
-            app:cornerRadius="20dp" />
+            app:cornerRadius="19dp" />
+    </LinearLayout>
+
+    <!-- Mode Bar: Translation Mode + Voice Keyboard Setup -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTranslate"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1.15"
+            android:layout_marginEnd="6dp"
+            android:text="번역 OFF ▾"
+            android:textSize="12sp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            app:cornerRadius="12dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnKeyboard"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:text="음성 키보드 설정"
+            android:textSize="12sp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            app:cornerRadius="12dp" />
     </LinearLayout>
 
     <!-- Status + Progress Banner -->
@@ -104,25 +140,28 @@
                 android:textSize="17sp"
                 android:lineSpacingMultiplier="1.35"
                 android:textColor="?android:attr/textColorPrimary"
-                android:hint="녹음 버튼을 누르거나 오디오·영상 파일을 선택하면 여기에 텍스트가 표시됩니다.\n\n모든 음성 인식은 기기 내부에서 오프라인으로 처리됩니다." />
+                android:hint="녹음 버튼을 누르거나 오디오·영상 파일을 선택하세요.\n\n• 상단 '번역 OFF ▾'에서 '영→한 번역'을 켜면 영어 음성이 한국어로 실시간 번역됩니다.\n• '음성 키보드 설정'으로 카카오톡·메모장 등 다른 앱 입력창에서도 바로 영→한 번역 타이핑을 쓸 수 있습니다." />
         </ScrollView>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Action Bar (Copy / Share / Timestamps / Clear) -->
+    <!-- Action Bar (Copy / Share / Original or Timestamp / Clear) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="8dp">
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="6dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnCopy"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="복사"
             android:textSize="13sp" />
 
@@ -130,15 +169,21 @@
             android:id="@+id/btnShare"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="공유"
             android:textSize="13sp" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnTimestamp"
+            android:id="@+id/btnSecondaryToggle"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="시간표시 OFF"
             android:textSize="13sp" />
 
@@ -151,7 +196,10 @@
             android:id="@+id/btnClear"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="지우기"
             android:textSize="13sp" />
     </LinearLayout>
